@@ -1,1 +1,3 @@
-$DOTFILES/agent-skills=$HOME/.agents/skills
+$DOTFILES/agent-skills/grilling=$HOME/.agents/skills/grilling
+$DOTFILES/agent-skills/pr=$HOME/.agents/skills/pr
+$DOTFILES/agent-skills/show-me=$HOME/.agents/skills/show-me
