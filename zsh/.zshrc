@@ -488,3 +488,5 @@ lmcp() {
   echo "GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, and USER_GOOGLE_EMAIL exported successfully."
 }
 
+
+export PATH="$HOME/.local/bin:$PATH"
