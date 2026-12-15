@@ -42,5 +42,6 @@
     "{\"source\":\"npm:@narumitw/pi-plan-mode\",\"scope\":\"user\"}": "0.63.4",
     "{\"source\":\"npm:@ivannovr/pi-prompt-snippets\",\"scope\":\"user\"}": "1.1.0",
     "{\"source\":\"npm:@tintinweb/pi-subagents\",\"scope\":\"user\"}": "0.27.0"
-  }
+  },
+  "autocompleteMaxVisible": 20
 }
