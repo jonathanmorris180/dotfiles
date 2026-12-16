@@ -396,6 +396,7 @@ formulae=(
 )
 
 casks=(
+  tailscale-app
   visual-studio-code
   nikitabobko/tap/aerospace
   google-chrome
