@@ -384,6 +384,7 @@ formulae=(
   ripgrep
   tldr
   tmux
+  terminal-notifier # Clickable macOS notifications for the ai-notification Pi extension
   ollama 
   tree-sitter-cli
   zsh-autosuggestions
@@ -701,6 +702,7 @@ Manual steps to check:
 - Go through README to set up Forcecode development
 - Import ORGanizer extension backup (you'll need to export from other laptop and share via AirDrop)
 - Allow notifications for Slack
+- Allow notifications for terminal-notifier (System Settings > Notifications; first AI notification triggers the prompt)
 - Run MasonLockRestore
 
 ${noColor}
