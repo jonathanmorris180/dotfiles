@@ -34,7 +34,9 @@ if [ "${1:-}" = "--popup" ]; then
     log "popup: switch-client exit code: ${PIPESTATUS[0]}"
   elif [ "${CHOICE:-}" = "No" ]; then
     log "popup: writing to pending file"
-    printf '%s:%s (%s)\n' "$SESSION" "$WINDOW" "$WINDOW_NAME" >> "$PENDING_FILE"
+    # Timestamp at end of line: nvim's parser greedily matches ":<digits><space>",
+    # and HH:MM at EOL has no trailing space, so session:window still parses.
+    printf '%s:%s (%s) (added %s)\n' "$SESSION" "$WINDOW" "$WINDOW_NAME" "$(date '+%Y-%m-%d %H:%M')" >> "$PENDING_FILE"
   fi
   exit 0
 fi
@@ -83,8 +85,8 @@ is_popup_active() {
 if is_popup_active; then
   log "hook: popup active (pid=$(cat "$LOCK_FILE")), writing to pending file"
   # Popup already showing — append to pending file and send macOS notification
-  printf '%s:%s (%s)\n' \
-    "$AI_SESSION" "$AI_WINDOW" "$AI_WINDOW_NAME" \
+  printf '%s:%s (%s) (added %s)\n' \
+    "$AI_SESSION" "$AI_WINDOW" "$AI_WINDOW_NAME" "$(date '+%Y-%m-%d %H:%M')" \
     >> "$PENDING_FILE"
   osascript -e 'display alert "AI Agent" message "Session written to pending list"' 2>/dev/null || true
   exit 0

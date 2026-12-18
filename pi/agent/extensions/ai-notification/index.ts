@@ -6,7 +6,9 @@
  *   - error:    run settled with an error outcome (includes the error message)
  *   - question: Pi is blocked on a question/selection prompt (ui_prompt_start)
  *   - approval: Pi is blocked on a confirmation dialog (ui_prompt_start, kind confirm)
- * User-aborted runs (Esc) never notify.
+ * User-aborted runs (Esc) never notify. Neither do prompts the user opened
+ * themselves while the agent is idle (e.g. the /usage picker), and nothing
+ * notifies when the terminal is frontmost and already showing this pane.
  *
  * Engine ported from the bash script:
  *   - Resolves this session's tmux session/window from $TMUX_PANE (inherited env).
@@ -25,7 +27,8 @@
  *
  * Only runs in TUI mode, so subagents (RPC) and -p/json runs never pop up.
  * The pending-file line format stays compatible with nvim's
- * jump_to_pending_session() parser: "session:window (name) [state] context".
+ * jump_to_pending_session() parser: "session:window (name) [state] context",
+ * with a local "(added YYYY-MM-DD HH:MM)" timestamp appended at end of line.
  */
 
 import { spawn } from "node:child_process";
@@ -106,10 +109,25 @@ interface TmuxLocation {
 	windowName: string;
 }
 
-/** Neovim-compatible pending line: "session:window (name) [state] context". */
-function pendingLine(loc: TmuxLocation, state: State, context: string): string {
+/** Local date+time "YYYY-MM-DD HH:MM" — pending entries can be days old. */
+function timestamp(now = new Date()): string {
+	const pad = (n: number) => String(n).padStart(2, "0");
+	return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+
+/**
+ * Neovim-compatible pending line base: "session:window (name) [state] context".
+ * The timestamp goes at END of line: nvim's parser greedily matches the last
+ * ":<digits><space>", and "HH:MM" at EOL has no trailing space, so the match
+ * still lands on session:window. Never append text after the timestamp.
+ */
+function pendingBaseLine(loc: TmuxLocation, state: State, context: string): string {
 	const name = sanitize(loc.windowName, WINDOW_NAME_LENGTH);
 	return `${loc.session}:${loc.window} (${name}) [${STATE_LABELS[state]}] ${context}`;
+}
+
+function pendingLine(loc: TmuxLocation, state: State, context: string): string {
+	return `${pendingBaseLine(loc, state, context)} (added ${timestamp()})`;
 }
 
 function isPopupActive(): boolean {
@@ -238,23 +256,34 @@ export default function aiNotification(pi: ExtensionAPI) {
 		};
 	}
 
-	async function activeClient(): Promise<string | undefined> {
+	interface ActiveClient {
+		name: string;
+		/** Pane the client is currently viewing (its session's active pane). */
+		paneId: string;
+	}
+
+	async function activeClient(): Promise<ActiveClient | undefined> {
 		const result = await pi.exec(
 			"tmux",
-			["list-clients", "-F", "#{client_activity} #{client_name}"],
+			[
+				"list-clients",
+				"-F",
+				"#{client_activity}\t#{client_name}\t#{pane_id}",
+			],
 			{ timeout: EXEC_TIMEOUT_MS },
 		);
 		if (result.code !== 0) return undefined;
-		let best: { activity: number; name: string } | undefined;
+		let best: { activity: number; name: string; paneId: string } | undefined;
 		for (const line of result.stdout.split("\n")) {
-			const match = line.match(/^(\d+)\s+(.+)$/);
-			if (!match) continue;
-			const activity = Number(match[1]);
+			const parts = line.split("\t");
+			if (parts.length < 3) continue;
+			const activity = Number(parts[0]);
+			if (!Number.isFinite(activity) || !parts[1]) continue;
 			if (!best || activity > best.activity) {
-				best = { activity, name: match[2] };
+				best = { activity, name: parts[1], paneId: parts[2] };
 			}
 		}
-		return best?.name;
+		return best ? { name: best.name, paneId: best.paneId } : undefined;
 	}
 
 	async function isTerminalFocused(): Promise<boolean> {
@@ -289,11 +318,12 @@ export default function aiNotification(pi: ExtensionAPI) {
 		const prompt = `Pi ${label} — return to ${target}? `;
 		let fzf = `printf 'Yes\\nNo\\nDismiss' | fzf --prompt=${shellQuote(prompt)} --no-info --reverse`;
 		if (context) fzf += ` --header=${shellQuote(context)}`;
-		const line = pendingLine(loc, state, context);
+		const line = pendingBaseLine(loc, state, context);
 		const popupCmd = [
 			`CHOICE=$(${fzf}) || true`,
 			`if [ "$CHOICE" = "Yes" ]; then tmux switch-client -c ${shellQuote(client)} -t ${shellQuote(target)};`,
-			`elif [ "$CHOICE" = "No" ]; then printf '%s\\n' ${shellQuote(line)} >> ${shellQuote(PENDING_FILE)}; fi`,
+			// Stamp at click time, not popup-launch time — the popup may sit open.
+			`elif [ "$CHOICE" = "No" ]; then printf '%s (added %s)\\n' ${shellQuote(line)} "$(date '+%Y-%m-%d %H:%M')" >> ${shellQuote(PENDING_FILE)}; fi`,
 		].join("\n");
 
 		log("launching popup:", popupCmd);
@@ -358,6 +388,14 @@ export default function aiNotification(pi: ExtensionAPI) {
 				log("no active tmux client, skipping");
 				return;
 			}
+			const focused = await isTerminalFocused();
+			if (focused && client.paneId === process.env.TMUX_PANE) {
+				// Terminal is frontmost AND the active client is already viewing
+				// this exact pane — the user is looking right at it. No popup,
+				// no banner, no pending entry needed.
+				log("user is viewing this pane, skipping");
+				return;
+			}
 			const sessionLabel =
 				ctx.sessionManager.getSessionName() ?? basename(ctx.cwd);
 			const context = sanitize(
@@ -367,7 +405,6 @@ export default function aiNotification(pi: ExtensionAPI) {
 			const label = STATE_LABELS[state];
 			log("dispatch:", state, context, `${loc.session}:${loc.window}`);
 
-			const focused = await isTerminalFocused();
 			const notifierPath = await resolveBin("terminal-notifier");
 			const tmuxPath = notifierPath ? await resolveBin("tmux") : null;
 			const canClick = notifierPath !== null && tmuxPath !== null;
@@ -391,7 +428,7 @@ export default function aiNotification(pi: ExtensionAPI) {
 				return;
 			}
 
-			spawnPopup(loc, client, state, context);
+			spawnPopup(loc, client.name, state, context);
 			if (!focused) {
 				// terminal-notifier unavailable: legacy fallback (popup + modal alert).
 				macosAlert(
@@ -449,6 +486,10 @@ export default function aiNotification(pi: ExtensionAPI) {
 
 	pi.on("ui_prompt_start", (event, ctx) => {
 		if (ctx.mode !== "tui") return;
+		// Idle means the prompt was opened by the user (e.g. a slash-command
+		// picker like /usage), not by the agent asking a question mid-run.
+		// The user is already interacting — nothing to notify about.
+		if (ctx.isIdle()) return;
 		if (waitingOnPrompt) return; // nested prompts coalesce into one span
 		waitingOnPrompt = true;
 		const state: State = event.kind === "confirm" ? "approval" : "question";
