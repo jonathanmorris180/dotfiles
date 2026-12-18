@@ -5,7 +5,7 @@
   "tryAllPatterns": true,
   "patterns": [
     {
-      "filePattern": ["**/.env", "**/.env.*"],
+      "filePattern": ["**/.env", "**/.env.*", "~/.bash_profile"],
       "cloakPattern": {
         "pattern": "^([A-Z0-9_]+)=(.+)$",
         "replace": "$1="
